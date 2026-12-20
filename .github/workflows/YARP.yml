@@ -116,6 +116,11 @@ jobs:
           sudo ln -sf /usr/local/bin/repo /usr/bin/repo
           repo --version | head -n 3
 
+      - name: Setup ccache
+        uses: hendrikmuhs/ccache-action@v1.2
+        with:
+          max-size: "10G"
+
       - name: Initialize Repo
         run: |
           mkdir android-recovery
@@ -170,6 +175,9 @@ jobs:
           cd android-recovery
           source build/envsetup.sh
           export ALLOW_MISSING_DEPENDENCIES=true
+          export LC_ALL="C"
+          export USE_CCACHE=1
+          export CCACHE_EXEC=/usr/bin/ccache
           lunch ${{ inputs.MAKEFILE_NAME }}-${{ inputs.LUNCH_RELEASE }}-${{ inputs.LUNCH_VARIANT }}
           make ${{ inputs.BUILD_TARGET }}image -j$(nproc --all)
           echo "Done building your ${{ inputs.BUILD_TARGET }}.img"
