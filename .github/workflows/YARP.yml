@@ -32,9 +32,17 @@ on:
         required: true
         default: 'twrp_M5A'
       LUNCH_RELEASE:
-        description: 'Android 16 release config for lunch (bp2a, bp1a, ap4a...). Falls back to plain -eng if it fails'
+        description: 'Release config for lunch (twrp-16.0 = android-16.0.0_r1 = bp2a)'
         required: true
         default: 'bp2a'
+      LUNCH_VARIANT:
+        description: 'Lunch variant'
+        required: true
+        default: 'eng'
+        type: choice
+        options:
+          - eng
+          - userdebug
       BUILD_TARGET:
         description: 'Specify your Build Target'
         required: true
@@ -150,7 +158,7 @@ jobs:
           cd android-recovery
           source build/envsetup.sh
           export ALLOW_MISSING_DEPENDENCIES=true
-          lunch ${{ inputs.MAKEFILE_NAME }}-${{ inputs.LUNCH_RELEASE }}-eng || lunch ${{ inputs.MAKEFILE_NAME }}-eng
+          lunch ${{ inputs.MAKEFILE_NAME }}-${{ inputs.LUNCH_RELEASE }}-${{ inputs.LUNCH_VARIANT }}
           make ${{ inputs.BUILD_TARGET }}image -j$(nproc --all)
           echo "Done building your ${{ inputs.BUILD_TARGET }}.img"
 
