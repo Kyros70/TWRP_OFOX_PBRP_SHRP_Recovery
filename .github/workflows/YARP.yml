@@ -1,0 +1,190 @@
+name: YARP [Recovery]
+
+on:
+  workflow_dispatch:
+    inputs:
+      MANIFEST:
+        description: 'Manifest URL'
+        required: true
+        default: 'https://github.com/TWRP-Test/platform_manifest_twrp_aosp.git'
+      MANIFEST_BRANCH:
+        description: 'Manifest Branch'
+        required: true
+        default: 'twrp-16.0'
+      DEVICE_TREE:
+        description: 'Custom Recovery Tree'
+        required: true
+        default: 'https://github.com/Kyros70/android_device_freeyond_m5a-recovery'
+      DEVICE_TREE_BRANCH:
+        description: 'Custom Recovery Tree Branch'
+        required: true
+        default: 'YARP'
+      DEVICE_PATH:
+        description: 'DEVICE_PATH'
+        required: true
+        default: 'device/chinoe/M5A'
+      DEVICE_NAME:
+        description: 'DEVICE_NAME'
+        required: true
+        default: 'M5A'
+      MAKEFILE_NAME:
+        description: 'MAKEFILE_NAME (excluding .mk extension, Example: twrp_M5A)'
+        required: true
+        default: 'twrp_M5A'
+      LUNCH_RELEASE:
+        description: 'Android 16 release config for lunch (bp2a, bp1a, ap4a...). Falls back to plain -eng if it fails'
+        required: true
+        default: 'bp2a'
+      BUILD_TARGET:
+        description: 'Specify your Build Target'
+        required: true
+        default: 'vendorboot'
+        type: choice
+        options:
+          - boot
+          - recovery
+          - vendorboot
+      APPLY_VIBRATOR_PATCH:
+        description: 'Apply patches/0001-events-cpp-ff-vibrator.patch to bootable/recovery (written for 12.1, likely needs a rework on 16.0)'
+        required: false
+        default: false
+        type: boolean
+      LDCHECK:
+        description: 'Use LDCHECK'
+        required: false
+        default: false
+        type: boolean
+      LDCHECKPATH:
+        description: 'Path of blobs to check'
+        required: true
+        default: 'system/bin/qseecomd'
+
+jobs:
+  build:
+    name: Build YARP by ${{ github.actor }}
+    runs-on: namespace-profile-kyros
+    if: github.event.repository.owner.id == github.event.sender.id
+    env:
+      GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+    permissions:
+      contents: write
+
+    steps:
+      - name: Check Out
+        uses: actions/checkout@v6
+
+      - name: Cleanup
+        uses: rokibhasansagar/slimhub_actions@main
+
+      - name: Set Swap Space
+        uses: pierotofy/set-swap-space@master
+        with:
+          swap-size-gb: 12
+
+      - name: Prepare the environment
+        run: |
+          sudo add-apt-repository -y universe
+          sudo apt-get update
+          sudo apt-get -y upgrade
+          PKGS="gperf gcc-multilib g++-multilib libc6-dev lib32ncurses-dev x11proto-core-dev libx11-dev tree lib32z-dev libgl1-mesa-dev libxml2-utils xsltproc bc ccache lib32readline-dev lib32z1-dev liblz4-tool libncurses-dev lzop pngcrush schedtool squashfs-tools imagemagick libbz2-dev lzma ncftp qemu-user-static libgflags-dev python3 python-is-python3 patch unzip zip rsync flex bison libssl-dev"
+          INSTALL=""
+          for p in $PKGS; do
+            if apt-cache show "$p" > /dev/null 2>&1; then
+              INSTALL="$INSTALL $p"
+            else
+              echo "Skipping $p, not available on this Ubuntu release"
+            fi
+          done
+          sudo apt-get -y install $INSTALL
+
+      - name: Install Git-Repo
+        run: |
+          curl -fL https://storage.googleapis.com/git-repo-downloads/repo -o /tmp/repo
+          sudo install -m 0755 /tmp/repo /usr/local/bin/repo
+          sudo ln -sf /usr/local/bin/repo /usr/bin/repo
+          repo --version | head -n 3
+
+      - name: Initialize Repo
+        run: |
+          mkdir android-recovery
+          cd android-recovery
+          git config --global user.name "${{ github.actor }}"
+          git config --global user.email "${{ github.actor_id }}+${{ github.actor }}@users.noreply.github.com"
+          repo init --depth=1 -u ${{ inputs.MANIFEST }} -b ${{ inputs.MANIFEST_BRANCH }}
+
+      - name: Repo Sync
+        run: |
+          cd android-recovery
+          repo sync -j$(nproc --all) --force-sync --no-clone-bundle --no-tags
+
+      - name: Clone Device Tree
+        env:
+          PAT: ${{ secrets.PAT }}
+        run: |
+          test -n "$PAT" || { echo "PAT secret is empty"; exit 1; }
+          cd android-recovery
+          git -c http.extraheader="AUTHORIZATION: basic $(printf 'x-access-token:%s' "$PAT" | base64 -w0)" clone ${{ inputs.DEVICE_TREE }} -b ${{ inputs.DEVICE_TREE_BRANCH }} ./${{ inputs.DEVICE_PATH }}
+          cd ${{ inputs.DEVICE_PATH }}
+          echo "COMMIT_ID=$(git rev-parse HEAD)" >> $GITHUB_ENV
+
+      - name: Apply vibrator FF fallback fix
+        if: inputs.APPLY_VIBRATOR_PATCH == true
+        run: |
+          set -euo pipefail
+          cd "$GITHUB_WORKSPACE/android-recovery/bootable/recovery"
+          patch -p1 --fuzz=5 < "$GITHUB_WORKSPACE/android-recovery/${{ inputs.DEVICE_PATH }}/patches/0001-events-cpp-ff-vibrator.patch"
+          echo "Patch applied successfully"
+
+      - name: Building Image
+        run: |
+          cd android-recovery
+          source build/envsetup.sh
+          export ALLOW_MISSING_DEPENDENCIES=true
+          lunch ${{ inputs.MAKEFILE_NAME }}-${{ inputs.LUNCH_RELEASE }}-eng || lunch ${{ inputs.MAKEFILE_NAME }}-eng
+          make ${{ inputs.BUILD_TARGET }}image -j$(nproc --all)
+          echo "Done building your ${{ inputs.BUILD_TARGET }}.img"
+
+      - name: Set Build Date
+        run: |
+          echo "BUILD_DATE=$(date +%Y%m%d)" >> $GITHUB_ENV
+
+      - name: Compress image
+        if: success()
+        run: |
+          cd "android-recovery/out/target/product/${{ inputs.DEVICE_NAME }}"
+          img_file=$(find . -maxdepth 1 -name "vendor_boot.img" -print -quit)
+          [ -n "$img_file" ] || img_file=$(find . -maxdepth 1 -name "*vendor*.img" -print -quit)
+          if [ -n "$img_file" ]; then
+            xz -9e -T0 -k -v -f -c "$img_file" > "${img_file#./}.xz"
+          else
+            echo "::warning::No vendor image found to compress"
+          fi
+
+      - name: Upload to Release
+        if: success()
+        uses: softprops/action-gh-release@master
+        with:
+          files: |
+            android-recovery/out/target/product/${{ inputs.DEVICE_NAME }}/${{ inputs.BUILD_TARGET }}.img
+            android-recovery/out/target/product/${{ inputs.DEVICE_NAME }}/*.img
+            android-recovery/out/target/product/${{ inputs.DEVICE_NAME }}/*vendor*
+            android-recovery/out/target/product/${{ inputs.DEVICE_NAME }}/*.zip
+          name: YARP for ${{ inputs.DEVICE_NAME }} (Unofficial)
+          tag_name: ${{ github.run_id }}
+          body: |
+            Build: ${{ inputs.MANIFEST_BRANCH }}
+            Manifest: ${{ inputs.MANIFEST }}
+            Device: [Device Tree/Branch](${{ inputs.DEVICE_TREE }}/tree/${{ inputs.DEVICE_TREE_BRANCH }})
+            Commit: Most recent [commit](${{ inputs.DEVICE_TREE }}/commit/${{ env.COMMIT_ID }}) during building.
+          prerelease: true
+
+      - name: Run LDCheck
+        if: inputs.LDCHECK == true
+        run: |
+          cd tools
+          mv -n libneeds ${GITHUB_WORKSPACE}/android-recovery/out/target/product/${{ inputs.DEVICE_NAME }}/recovery/root/
+          mv -n ldcheck ${GITHUB_WORKSPACE}/android-recovery/out/target/product/${{ inputs.DEVICE_NAME }}/recovery/root/
+          cd ../android-recovery/out/target/product/${{ inputs.DEVICE_NAME }}/recovery/root
+          python3 ldcheck -p system/lib64:vendor/lib64:system/lib:vendor/lib -d ${{ inputs.LDCHECKPATH }}
+          echo "Done checking missing dependencies. Review, and reconfigure your tree."
+        continue-on-error: true
