@@ -135,6 +135,16 @@ jobs:
           patch -p1 --fuzz=5 < "$GITHUB_WORKSPACE/android-recovery/${{ inputs.DEVICE_PATH }}/patches/0001-events-cpp-ff-vibrator.patch"
           echo "Patch applied successfully"
 
+      - name: Apply YARP patches
+        run: |
+          set -euo pipefail
+          cd "$GITHUB_WORKSPACE/android-recovery/bootable/recovery"
+          for p in "$GITHUB_WORKSPACE/android-recovery/${{ inputs.DEVICE_PATH }}"/patches/yarp-*.patch; do
+            [ -e "$p" ] || continue
+            echo "Applying $p"
+            patch -p1 < "$p"
+          done
+
       - name: Building Image
         run: |
           cd android-recovery
