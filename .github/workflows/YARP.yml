@@ -31,6 +31,10 @@ on:
         description: 'MAKEFILE_NAME (excluding .mk extension, Example: twrp_M5A)'
         required: true
         default: 'twrp_M5A'
+      STOCK_ANDROID_VERSION:
+        description: 'Stock Android version in the device tree PLATFORM_VERSION (added to the CTS platform files)'
+        required: true
+        default: '13'
       LUNCH_RELEASE:
         description: 'Release config for lunch (twrp-16.0 = android-16.0.0_r1 = bp2a)'
         required: true
@@ -142,6 +146,14 @@ jobs:
           cd "$GITHUB_WORKSPACE/android-recovery/bootable/recovery"
           patch -p1 --fuzz=5 < "$GITHUB_WORKSPACE/android-recovery/${{ inputs.DEVICE_PATH }}/patches/0001-events-cpp-ff-vibrator.patch"
           echo "Patch applied successfully"
+
+      - name: Allow the stock Android version in the CTS platform files
+        run: |
+          cd "$GITHUB_WORKSPACE/android-recovery/cts/tests/tests/os/assets"
+          for f in platform_versions.txt platform_releases.txt; do
+            grep -qx "${{ inputs.STOCK_ANDROID_VERSION }}" "$f" || printf '\n%s\n' "${{ inputs.STOCK_ANDROID_VERSION }}" >> "$f"
+          done
+          tail -n 3 platform_versions.txt platform_releases.txt
 
       - name: Apply YARP patches
         run: |
